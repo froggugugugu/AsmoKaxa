@@ -6,6 +6,10 @@
 
 Googleカレンダー3人分を、800×480の画面いっぱいに月表示する。
 
+- 紹介ページ: <https://froggugugugu.github.io/AsmoKaxa/>（[docs/index.html](docs/index.html)）
+- ケース（3Dプリント用のSTL）: [case/README.md](case/README.md)
+- ライセンス: [MIT](LICENSE)
+
 - 1日のマスを3行に分け、1行＝1人。行の位置と色で誰の予定かわかる
 - 「前月」「今月」「次月」ボタン（左右スワイプも可）で月を切り替え
 - 日本の祝日（振替休日を含む）を赤字＋名前で表示。ネット不要で計算する（設定でオフにできる）

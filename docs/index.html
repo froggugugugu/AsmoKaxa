@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AsmoKaxa（アスモカシャ）— 家族で見る、共有卓上カレンダー</title>
+<meta name="description" content="家族それぞれの Google カレンダーを、テーブルの上の 7 インチ画面にまとめて月表示。予定を入れるのはいつものスマホ、見るのはみんなの場所。Raspberry Pi で作る共有卓上カレンダー。">
+<style>
+  :root {
+    --paper: #FBF8F1; --paper2: #EEF3FB; --ink: #232733; --ink2: #5F6675;
+    --blue: #2F6FDE; --blue2: #9DBDF5; --blue-soft: #DCE8FB;
+    --pink: #E0567F; --pink-soft: #FBDCE6; --green: #2FA884; --green-soft: #D3F1E6;
+    --yellow: #FFD45C; --night: #1A1D29;
+    --radius: 22px;
+    --sans: -apple-system, BlinkMacSystemFont, "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.8 var(--sans); }
+  a { color: var(--blue); }
+  img, svg { max-width: 100%; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 22px; }
+  h1, h2, h3 { line-height: 1.35; margin: 0 0 .5em; }
+  h2 { font-size: clamp(1.5rem, 3.6vw, 2.1rem); }
+  h3 { font-size: 1.12rem; }
+  p { margin: 0 0 1em; }
+  .lead { font-size: 1.08rem; color: var(--ink2); }
+  .tag { display: inline-block; font-size: .8rem; font-weight: 700; letter-spacing: .08em; color: var(--blue); background: #fff; border: 2px solid var(--blue); border-radius: 999px; padding: 2px 12px; margin-bottom: 14px; }
+  .tag.inv { background: transparent; color: var(--yellow); border-color: var(--yellow); }
+  section { padding: 72px 0; }
+  section.tight { padding-top: 0; }
+  .muted { color: var(--ink2); font-size: .9rem; }
+  figure { margin: 0; }
+
+  /* ヘッダ */
+  header { position: sticky; top: 0; z-index: 5; background: rgba(251,248,241,.92); backdrop-filter: blur(6px); border-bottom: 2px dashed #D9DEE8; }
+  header .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 12px; }
+  .logo { font-weight: 800; letter-spacing: .12em; text-decoration: none; color: var(--ink); }
+  .logo b { color: var(--blue); }
+  header nav { display: flex; gap: 16px; overflow-x: auto; }
+  header nav a { color: var(--ink2); text-decoration: none; font-size: .9rem; white-space: nowrap; padding: 12px 0; }
+  header nav a:hover, header nav a:focus-visible { color: var(--blue); }
+
+  /* ヒーロー */
+  .hero { padding: 56px 0 40px; background:
+      radial-gradient(circle at 10% 18%, var(--blue-soft) 0 120px, transparent 121px),
+      radial-gradient(circle at 94% 84%, var(--pink-soft) 0 140px, transparent 141px); }
+  .hero .wrap { display: grid; grid-template-columns: 1fr 1.1fr; gap: 28px; align-items: center; }
+  .hero h1 { font-size: clamp(1.9rem, 4.4vw, 2.75rem); letter-spacing: .01em; }
+  .hero h1 .hl { background: linear-gradient(transparent 62%, var(--yellow) 62%); }
+  .hero img { display: block; width: 100%; height: auto; filter: drop-shadow(0 18px 18px rgba(35,39,51,.22)); }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
+  .btn { display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border-radius: 999px; font-weight: 700; text-decoration: none; border: 2px solid var(--ink); }
+  .btn.primary { background: var(--blue); border-color: var(--blue); color: #fff; box-shadow: 0 5px 0 #1D4EA6; }
+  .btn.ghost { background: #fff; color: var(--ink); box-shadow: 0 5px 0 var(--ink); }
+  .btn:active { transform: translateY(3px); box-shadow: none; }
+
+  /* カード */
+  .grid { display: grid; gap: 20px; }
+  .g3 { grid-template-columns: repeat(3, 1fr); }
+  .card { background: #fff; border: 2px solid var(--ink); border-radius: var(--radius); padding: 22px; box-shadow: 6px 6px 0 var(--ink); min-width: 0; }
+  .card h3 { margin-top: 12px; }
+  .scene svg { display: block; width: 100%; height: auto; border-radius: 14px; }
+  .scene .who { display: inline-block; font-size: .78rem; font-weight: 700; padding: 1px 10px; border-radius: 999px; background: var(--pink-soft); color: var(--pink); }
+  .scene p { margin: 0; color: var(--ink2); }
+
+  /* 3 行のしくみ */
+  .rows { display: grid; grid-template-columns: 1fr 1.1fr; gap: 28px; align-items: center; margin-top: 26px; }
+  .cell { background: #fff; border: 2px solid var(--ink); border-radius: 18px; overflow: hidden; box-shadow: 6px 6px 0 var(--ink); max-width: 360px; }
+  .cell .d { font-weight: 800; padding: 4px 12px; background: var(--paper2); border-bottom: 2px solid var(--ink); }
+  .cell .r { padding: 12px 14px; font-weight: 700; border-left: 8px solid; }
+  .cell .r + .r { border-top: 1px dashed #D9DEE8; }
+  .cell .r small { display: block; font-weight: 400; color: var(--ink2); font-size: .8rem; }
+  .r.p0 { background: #E3EEFF; border-color: #4a9eff; } .r.p1 { background: #FFE4EC; border-color: #ff6b9d; } .r.p2 { background: #E0F6E3; border-color: #5fd068; }
+  .ticks { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .ticks li { padding-left: 30px; position: relative; }
+  .ticks li::before { content: ""; position: absolute; left: 0; top: .45em; width: 18px; height: 18px; border-radius: 6px; background: var(--blue); }
+  .ticks li::after { content: ""; position: absolute; left: 5px; top: .68em; width: 8px; height: 4px; border-left: 2.5px solid #fff; border-bottom: 2.5px solid #fff; transform: rotate(-45deg); }
+  .ticks b { display: block; }
+  .ticks span { color: var(--ink2); font-size: .95rem; }
+
+  /* しくみ */
+  .flow { background: var(--night); color: #EEF0F6; border-radius: 32px; padding: 40px 28px; }
+  .flow h2 { color: #fff; }
+  .flow ol { list-style: none; padding: 0; margin: 28px 0 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; counter-reset: f; }
+  .flow li { position: relative; background: #262A3A; border-radius: 18px; padding: 18px 16px 16px; counter-increment: f; }
+  .flow li::before { content: counter(f); position: absolute; top: -14px; left: 16px; width: 30px; height: 30px; border-radius: 50%; background: var(--blue); color: #fff; font-weight: 800; display: grid; place-items: center; }
+  .flow li b { display: block; color: var(--yellow); margin: 6px 0 4px; }
+  .flow small { color: #B9BECC; }
+
+  /* 実際の画面 */
+  .screens { display: grid; grid-template-columns: 1.6fr 1fr; gap: 28px; align-items: start; margin-top: 26px; }
+  .device { background: #1A1D29; border: 2px solid var(--ink); border-radius: 18px; padding: 14px; box-shadow: 6px 6px 0 var(--ink); }
+  .device img { display: block; width: 100%; height: auto; border-radius: 4px; }
+  .shots { display: grid; gap: 22px; }
+  .shot figcaption { margin-top: 10px; font-size: .92rem; color: var(--ink2); }
+  .shot figcaption b { color: var(--ink); }
+  .phone { max-width: 300px; margin: 0 auto; background: #0B0F14; border: 2px solid var(--ink); border-radius: 36px; padding: 12px; box-shadow: 6px 6px 0 var(--pink); }
+  .phone img { display: block; width: 100%; height: auto; border-radius: 26px; }
+
+  /* ケース */
+  .casebox { background: var(--night); color: #EEF0F6; border-radius: 32px; padding: 40px 28px; }
+  .casebox h2, .casebox h3 { color: #fff; }
+  .casebox .sub { color: #B9BECC; }
+  .casebox h3.sec { margin: 40px 0 16px; font-size: 1.25rem; }
+  .casebox a { color: var(--blue2); }
+  .cad img { display: block; width: 100%; height: auto; border-radius: 16px; border: 2px solid #363B4E; background: #2B3350; }
+  .cad figcaption { margin-top: 10px; font-size: .9rem; color: #B9BECC; }
+  .cad figcaption b { color: var(--yellow); }
+  .cad.main { margin-top: 26px; }
+  .cadgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 22px; }
+  .points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .point { background: #262A3A; border-radius: 18px; padding: 16px 16px 14px; border-top: 4px solid var(--blue); }
+  .point b { display: block; color: var(--yellow); margin-bottom: 4px; }
+  .point p { margin: 0; font-size: .92rem; color: #DADDE7; }
+  .specs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 22px; margin: 0; }
+  .specs div { padding: 12px 0; border-bottom: 1px dashed #454A5E; }
+  .specs dt { font-size: .78rem; font-weight: 700; letter-spacing: .06em; color: var(--blue2); }
+  .specs dd { margin: 2px 0 0; font-size: .95rem; }
+  .dl { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  .dl a { display: block; background: #262A3A; border-radius: 18px; padding: 16px; border-left: 6px solid var(--yellow); text-decoration: none; color: #EEF0F6; }
+  .dl a:hover, .dl a:focus-visible { background: #2F3447; }
+  .dl .name { display: block; font-size: 1.2rem; font-weight: 800; color: #fff; }
+  .dl .use { font-size: .78rem; font-weight: 700; letter-spacing: .06em; color: var(--blue2); }
+  .dl p { margin: 4px 0 0; font-size: .9rem; color: #DADDE7; }
+  .casebox .status { margin: 26px 0 0; padding: 12px 16px; border-left: 6px solid var(--yellow); border-radius: 12px; background: #262A3A; font-size: .92rem; color: #DADDE7; }
+
+  /* 部材 */
+  .parts { width: 100%; border-collapse: separate; border-spacing: 0; background: #fff; border: 2px solid var(--ink); border-radius: var(--radius); overflow: hidden; }
+  .parts th, .parts td { text-align: left; padding: 14px 16px; border-bottom: 1px dashed #D9DEE8; vertical-align: top; }
+  .parts th { background: var(--paper2); font-size: .85rem; }
+  .parts tr:last-child td { border-bottom: 0; }
+  .parts td:first-child { font-weight: 700; white-space: nowrap; }
+  .parts .why { color: var(--ink2); font-size: .9rem; }
+  .shop { display: inline-block; margin-top: 4px; font-size: .88rem; font-weight: 700; }
+  .note { background: #fff; border-left: 6px solid var(--yellow); border-radius: 12px; padding: 12px 16px; margin-top: 18px; font-size: .92rem; color: var(--ink2); }
+
+  /* ステップ */
+  .steps { list-style: none; padding: 0; margin: 26px 0 0; counter-reset: s; display: grid; gap: 16px; }
+  .steps li { counter-increment: s; display: grid; grid-template-columns: 64px 1fr; gap: 16px; align-items: start; background: #fff; border: 2px solid var(--ink); border-radius: var(--radius); padding: 18px 20px; }
+  .steps li::before { content: counter(s); width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; font-weight: 800; font-size: 1.4rem; color: #fff; background: var(--blue); transform: rotate(-4deg); }
+  .steps.family li::before { background: var(--pink); transform: rotate(4deg); }
+  .steps h3 { margin: 4px 0 4px; }
+  .steps p { margin: 0; color: var(--ink2); }
+  .steps code, .side code { background: var(--paper2); border-radius: 6px; padding: 0 .35em; font-size: .9em; overflow-wrap: anywhere; }
+  .steps > li > div { min-width: 0; }
+  .twocol { display: grid; grid-template-columns: 1fr 300px; gap: 28px; align-items: start; }
+  .side { position: sticky; top: 80px; }
+  .side ul { padding-left: 1.2em; margin: 0; color: var(--ink2); font-size: .92rem; }
+  .side li { margin: 6px 0; }
+
+  footer { padding: 40px 0 60px; text-align: center; color: var(--ink2); font-size: .9rem; }
+
+  .bob { animation: bob 3.2s ease-in-out infinite; }
+  .bob2 { animation: bob 3.2s ease-in-out .8s infinite; }
+  @keyframes bob { 50% { transform: translateY(-5px); } }
+  @media (prefers-reduced-motion: reduce) { .bob, .bob2 { animation: none; } }
+
+  @media (max-width: 860px) {
+    .hero .wrap, .twocol, .rows { grid-template-columns: 1fr; }
+    .g3 { grid-template-columns: 1fr; }
+    .flow ol { grid-template-columns: 1fr 1fr; gap: 26px 14px; }
+    .side { position: static; }
+    .screens { grid-template-columns: 1fr; }
+    .cadgrid, .dl { grid-template-columns: 1fr; }
+    .points, .specs { grid-template-columns: 1fr 1fr; }
+    .parts, .parts tbody, .parts tr, .parts td { display: block; width: 100%; }
+    .parts thead { display: none; }
+    .parts tr { border-bottom: 1px dashed #D9DEE8; padding: 6px 0; }
+    .parts tr:last-child { border-bottom: 0; }
+    .parts td { border: 0; padding: 4px 16px; }
+    .parts td:first-child { white-space: normal; padding-top: 12px; }
+  }
+  @media (max-width: 520px) {
+    .flow ol { grid-template-columns: 1fr; }
+    .points, .specs { grid-template-columns: 1fr; }
+    .casebox, .flow { padding: 32px 18px; border-radius: 24px; }
+    .steps li { grid-template-columns: 48px 1fr; padding: 16px; }
+    .steps li::before { width: 42px; height: 42px; font-size: 1.15rem; }
+    header nav { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<!-- くり返し使う絵: くさび形の本体（正面） -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="dev" viewBox="0 0 120 76">
+      <rect x="2" y="2" width="116" height="68" rx="6" fill="#E9EBF0" stroke="#232733" stroke-width="2.5"/>
+      <rect x="8" y="8" width="104" height="56" rx="2" fill="#1A1D29"/>
+      <rect x="16" y="13" width="88" height="46" fill="#fff"/>
+      <rect x="16" y="13" width="88" height="7" fill="#DCE0E8"/>
+      <g fill="#C9D9F5"><rect x="17" y="22" width="11" height="3"/><rect x="42" y="22" width="11" height="3"/><rect x="67" y="31" width="11" height="3"/><rect x="29" y="40" width="11" height="3"/><rect x="92" y="40" width="11" height="3"/><rect x="54" y="49" width="11" height="3"/></g>
+      <g fill="#FBCFDD"><rect x="29" y="25" width="11" height="3"/><rect x="79" y="25" width="11" height="3"/><rect x="42" y="34" width="11" height="3"/><rect x="17" y="43" width="11" height="3"/><rect x="67" y="52" width="11" height="3"/></g>
+      <g fill="#C8EBCD"><rect x="54" y="28" width="11" height="3"/><rect x="17" y="37" width="11" height="3"/><rect x="79" y="37" width="11" height="3"/><rect x="42" y="46" width="11" height="3"/><rect x="92" y="55" width="11" height="3"/></g>
+      <path d="M16 30h88M16 39h88M16 48h88M28.5 20v39M41 20v39M53.5 20v39M66 20v39M78.5 20v39M91 20v39" stroke="#B7BCC8" stroke-width=".6"/>
+      <rect x="30" y="70" width="60" height="5" fill="#5C606C" stroke="#232733" stroke-width="2"/>
+    </symbol>
+  </defs>
+</svg>
+
+<header>
+  <div class="wrap">
+    <a class="logo" href="#top">ASMO<b>KAXA</b></a>
+    <nav aria-label="ページ内">
+      <a href="#scenes">シーン</a>
+      <a href="#rows">見え方</a>
+      <a href="#how">しくみ</a>
+      <a href="#screens">画面</a>
+      <a href="#case">ケース</a>
+      <a href="#parts">そろえるもの</a>
+      <a href="#build">つくる</a>
+      <a href="#use">つかう</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+
+<!-- ===== ヒーロー ===== -->
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <span class="tag">アスモカシャ ／ 共有卓上カレンダー</span>
+      <h1>家族の予定を、<br><span class="hl">みんなが通る場所に。</span></h1>
+      <p class="lead">家族それぞれの Google カレンダーを、テーブルの上の 7 インチ画面にまとめて月表示。予定を入れるのは、いつものスマホのまま。箱のほうは、置いておくだけで勝手に新しくなります。</p>
+      <div class="cta">
+        <a class="btn primary" href="#build">つくる</a>
+        <a class="btn ghost" href="#case">ケースを見る</a>
+      </div>
+    </div>
+    <img src="img/hero.png" width="1150" height="698" alt="くさび形の台に 7 インチの画面がのった AsmoKaxa。画面には 2026 年 12 月のカレンダーが出ていて、1 日のマスの中に青・ピンク・緑の 3 色で家族 3 人の予定が並んでいる">
+  </div>
+</section>
+
+<!-- ===== シーン ===== -->
+<section id="scenes">
+  <div class="wrap">
+    <span class="tag">こんなときに</span>
+    <h2>「その日、だれか空いてる？」を、聞かなくても分かる</h2>
+    <p class="lead">スマホのカレンダーは、開いた人にしか見えません。AsmoKaxa は、家族の予定を「置いてあるもの」にします。壁掛けカレンダーの場所に、書きこまなくていいカレンダーを。</p>
+    <div class="grid g3">
+      <article class="card scene">
+        <svg viewBox="0 0 300 170" role="img" aria-label="朝の食卓。マグカップとトーストの皿の横に AsmoKaxa が置いてある">
+          <rect width="300" height="170" fill="#FFF3DC"/>
+          <circle cx="250" cy="34" r="20" fill="#FFD45C"/>
+          <rect x="0" y="122" width="300" height="48" fill="#F1DEC0"/>
+          <rect x="0" y="118" width="300" height="6" fill="#E4CDA8"/>
+          <use href="#dev" x="92" y="46" width="124" height="78"/>
+          <rect x="28" y="92" width="34" height="32" rx="5" fill="#fff" stroke="#232733" stroke-width="2"/>
+          <path d="M62 100 q14 2 0 16" fill="none" stroke="#232733" stroke-width="2"/>
+          <path d="M38 84 q4 -8 0 -14 M50 84 q4 -8 0 -14" fill="none" stroke="#B9BECC" stroke-width="2" stroke-linecap="round" class="bob"/>
+          <ellipse cx="252" cy="124" rx="34" ry="7" fill="#fff" stroke="#232733" stroke-width="2"/>
+          <rect x="236" y="104" width="32" height="18" rx="5" fill="#E9B872" stroke="#232733" stroke-width="2"/>
+        </svg>
+        <span class="who">朝の食卓で</span>
+        <h3>今日と今週を、朝ごはんの横で</h3>
+        <p>だれが早く出るか、だれの帰りが遅いか。画面を見るだけで、今日の動きがそろいます。「言ったよね？」が減ります。</p>
+      </article>
+
+      <article class="card scene">
+        <svg viewBox="0 0 300 170" role="img" aria-label="玄関の棚の上に AsmoKaxa と鍵と観葉植物。出かける前に目に入る">
+          <rect width="300" height="170" fill="#DCE8FB"/>
+          <rect x="196" y="10" width="74" height="150" rx="4" fill="#F7F1E4" stroke="#232733" stroke-width="2"/>
+          <circle cx="208" cy="90" r="4" fill="#232733"/>
+          <rect x="14" y="120" width="170" height="10" fill="#C9A77A" stroke="#232733" stroke-width="2"/>
+          <rect x="24" y="130" width="8" height="40" fill="#C9A77A" stroke="#232733" stroke-width="2"/><rect x="166" y="130" width="8" height="40" fill="#C9A77A" stroke="#232733" stroke-width="2"/>
+          <use href="#dev" x="28" y="50" width="112" height="71"/>
+          <rect x="150" y="96" width="22" height="24" rx="3" fill="#E0567F" stroke="#232733" stroke-width="2"/>
+          <path d="M161 96 q-14 -20 -4 -34 M161 96 q12 -16 8 -30 M161 96 q0 -22 0 -40" fill="none" stroke="#2FA884" stroke-width="4" stroke-linecap="round"/>
+          <g class="bob2"><circle cx="232" cy="52" r="6" fill="none" stroke="#232733" stroke-width="2.5"/><path d="M232 58 v18 M232 68 h6 M232 74 h5" stroke="#232733" stroke-width="2.5" fill="none"/></g>
+        </svg>
+        <span class="who">玄関・リビングの棚で</span>
+        <h3>出かける前に、ふと目に入る</h3>
+        <p>送り迎えの当番、習いごとの日、出張で留守の日。通りがかりに見えるので、わざわざ確かめなくても頭に入ります。</p>
+      </article>
+
+      <article class="card scene">
+        <svg viewBox="0 0 300 170" role="img" aria-label="スマホで予定を入れると、離れた AsmoKaxa の画面にその予定が現れる">
+          <rect width="300" height="170" fill="#D3F1E6"/>
+          <g class="bob"><rect x="26" y="34" width="66" height="112" rx="12" fill="#fff" stroke="#232733" stroke-width="2.5"/>
+            <rect x="36" y="48" width="46" height="10" rx="4" fill="#DCE8FB"/><rect x="36" y="64" width="46" height="8" rx="3" fill="#EEF0F6"/><rect x="36" y="76" width="34" height="8" rx="3" fill="#EEF0F6"/>
+            <rect x="36" y="112" width="46" height="20" rx="10" fill="#2F6FDE"/><text x="59" y="126" font-size="11" font-weight="700" fill="#fff" text-anchor="middle">保存</text></g>
+          <path d="M104 88 h44" stroke="#232733" stroke-width="2.5" stroke-dasharray="5 5"/><path d="M146 80 l12 8 l-12 8z" fill="#232733"/>
+          <use href="#dev" x="164" y="52" width="122" height="77"/>
+        </svg>
+        <span class="who">予定を入れる人</span>
+        <h3>入れるのは、いつもの Google カレンダー</h3>
+        <p>専用アプリも、家族への共有設定もいりません。それぞれが自分のカレンダーに予定を入れれば、10 分ほどで箱の画面に出てきます。</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 見え方 ===== -->
+<section id="rows" class="tight">
+  <div class="wrap">
+    <span class="tag">見え方</span>
+    <h2>1 日のマスに 3 行。上から順に、いつも同じ人</h2>
+    <p class="lead">7 インチ（800×480）の小さな画面に 1 か月と 3 人分を収めるために、マスの中を 3 行に分けました。行の位置と色が人ごとに決まっているので、文字を読む前に「だれの予定か」が分かります。</p>
+    <div class="rows">
+      <div class="cell" role="img" aria-label="1 日のマスの拡大図。1 行目は青でパパの予定、2 行目はピンクでママの予定、3 行目は緑でこどもの予定">
+        <div class="d">26（土）</div>
+        <div class="r p0">大掃除<small>1 行目 ＝ パパ</small></div>
+        <div class="r p1">年賀状<small>2 行目 ＝ ママ</small></div>
+        <div class="r p2">友だちと遊ぶ<small>3 行目 ＝ はると</small></div>
+      </div>
+      <ul class="ticks">
+        <li><b>空いている日がひと目で分かる</b><span>3 行とも白い日が、家族そろって空いている日です。</span></li>
+        <li><b>日付にさわると、その日のくわしい予定</b><span>時刻と場所を、人ごとに大きな字で出します。</span></li>
+        <li><b>祝日は赤字と名前で</b><span>日本の祝日（振替休日を含む）は本体が計算するので、設定はいりません。</span></li>
+        <li><b>見るだけ。だから迷わない</b><span>画面からは予定を書きかえられません。さわっても壊れないので、子どもにも任せられます。</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ===== しくみ ===== -->
+<section id="how" class="tight">
+  <div class="wrap">
+    <div class="flow">
+      <span class="tag inv">しくみ</span>
+      <h2>家の Wi-Fi につないで、置いておくだけ</h2>
+      <p style="color:#B9BECC;margin:0">本体（AsmoKaxa）は Raspberry Pi で動く専用機です。Google カレンダーが出している「自分だけが知っている読み取り用の URL」から、予定を定期的に取りにいきます。Google へのログインも、アプリの連携もいりません。</p>
+      <ol>
+        <li><b>予定を入れる</b>それぞれが自分の Google カレンダーに、いつもどおり予定を入れる</li>
+        <li><b>本体が取りにいく</b>10 分おきに 3 人分をまとめて取得<br><small>間隔は 5〜60 分で変えられる</small></li>
+        <li><b>月の画面に出る</b>1 日のマスに、人ごとの行と色で並ぶ<br><small>日付が変わると自動で切り替わる</small></li>
+        <li><b>ネットが切れても</b>最後に取れた内容を出しつづける<br><small>つながったら自動で新しくなる</small></li>
+      </ol>
+    </div>
+  </div>
+</section>
+
+<!-- ===== 実際の画面 ===== -->
+<section id="screens" class="tight">
+  <div class="wrap">
+    <span class="tag">実際の画面</span>
+    <h2>本体の画面と、設定に使うスマホの画面</h2>
+    <p class="lead">本物のプログラムを動かして撮った画面です。本体は月の表示が基本で、日付にさわると 1 日の詳細に切り替わります。名前・色・カレンダーの登録は、スマホから行います。</p>
+    <div class="screens">
+      <div class="shots">
+        <figure class="shot">
+          <div class="device"><img src="img/screen-month.png" width="1600" height="960" loading="lazy" alt="本体の画面。上に「前月」「今月」「次月」のボタンと「2026年12月」、右に 3 人の名前の色見本、更新・画面オフ・設定のボタン。その下に 1 か月のカレンダーがあり、1 日のマスの中に青・ピンク・緑の行で予定が並ぶ。今日の 26 日はオレンジの枠"></div>
+          <figcaption><b>ふだんの画面</b> — 1 か月を画面いっぱいに。右上は、いますぐ取り直す・画面を消す・設定の 3 つのボタン。左右にスワイプしても月が変わります。</figcaption>
+        </figure>
+        <figure class="shot">
+          <div class="device"><img src="img/screen-day.png" width="1600" height="960" loading="lazy" alt="本体の画面。12月26日（土）の詳細が前面に出ていて、パパ「10:00–12:00 大掃除」、ママ「14:00–15:00 年賀状」、はると「13:00–15:00 友だちと遊ぶ 公園」と、人ごとに時刻・題・場所が並ぶ"></div>
+          <figcaption><b>日付にさわったとき</b> — その日の予定を、人ごとに時刻・場所つきで。もう一度さわると月の画面に戻ります。</figcaption>
+        </figure>
+      </div>
+      <figure class="shot">
+        <div class="phone"><img src="img/phone-settings.png" width="780" height="1688" loading="lazy" alt="スマホの設定ページ。いちばん上に Google カレンダーの URL の取り方、その下に 1 行目から順に、名前・色・iCal 形式の非公開 URL を入れる欄"></div>
+        <figcaption><b>設定はスマホから</b> — 本体の ⚙ にさわって出る QR を読むと開きます。3 人分の名前・色・カレンダーの URL を入れて「保存する」。</figcaption>
+      </figure>
+    </div>
+    <p class="muted" style="margin-top:18px">開発用のパソコンで、本体と同じプログラムを動かして撮影しました。名前と予定は架空のものです。</p>
+  </div>
+</section>
+
+<!-- ===== ケース ===== -->
+<section id="case" class="tight">
+  <div class="wrap">
+    <div class="casebox">
+      <span class="tag inv">ケース</span>
+      <h2>「予定の箱」を、卓上カレンダーの形に</h2>
+      <p class="sub">AsmoKaxa は、バスク語の asmo（予定・つもり）と kaxa（箱）を合わせた名前です。紙の卓上カレンダーのように、少し後ろへ倒して立つくさび形の台を、Autodesk Fusion で設計して 3D プリンタで作っています。下の図は、公開している STL から描いたものです（写真ではありません）。</p>
+
+      <figure class="cad main">
+        <img src="img/case-back.jpg" width="1280" height="880" loading="lazy" alt="ケースを斜め後ろから見た図。明るい色の薄い枠の後ろに、濃い色のくさび形の箱が付いている。箱の背面に縦長の通気口が 8 本、上の縁に四角い切り欠きがひとつ、左右の張り出しにねじ穴が 2 つずつ">
+        <figcaption><b>斜め後ろから</b> — 前の明るい部分が画面を囲む枠、後ろの濃い部分が Raspberry Pi を覆うくさび形の箱。背面に縦の通気口 8 本、上の縁に切り欠きがひとつあります。</figcaption>
+      </figure>
+
+      <div class="cadgrid">
+        <figure class="cad">
+          <img src="img/case-side.jpg" width="1280" height="880" loading="lazy" alt="ケースを真横から見た図。底面は水平で、画面のある面が後ろへ 20 度倒れている">
+          <figcaption><b>真横から</b> — 画面は後ろへ約 20° 倒れます。机に置いて、座っても立っても見やすい角度です。</figcaption>
+        </figure>
+        <figure class="cad">
+          <img src="img/case-face.jpg" width="1280" height="880" loading="lazy" alt="ケースを正面から見た図。枠の中に黒いガラス面があり、中央にカレンダーの画面が表示されている">
+          <figcaption><b>正面から</b> — 枠は画面のまわりを細く囲むだけ。黒いガラス面と表示は、大きさを示すために描き足したものです。</figcaption>
+        </figure>
+        <figure class="cad">
+          <img src="img/case-inside.jpg" width="1280" height="880" loading="lazy" alt="ディスプレイを入れていない状態のケースを前から見た図。枠の左右の板にねじ穴が 2 つずつあり、中央の大きな開口から奥の箱の内側と通気口が見える">
+          <figcaption><b>中をのぞくと</b> — 左右の板の 4 つの穴が、ディスプレイ裏のねじ穴（M3）の位置。中央は Raspberry Pi が収まる空間です。</figcaption>
+        </figure>
+      </div>
+
+      <h3 class="sec">形にこめたこと</h3>
+      <div class="points">
+        <div class="point"><b>卓上カレンダーの傾き</b><p>画面を約 20° 後ろへ倒しました。紙の卓上カレンダーと同じように、テーブルの上で自然に目が合う角度です。</p></div>
+        <div class="point"><b>枠と箱の 2 パーツだけ</b><p>画面を囲む枠と、後ろのくさび形の箱。部品を増やさず、印刷も組み立ても迷わない構成にしました。</p></div>
+        <div class="point"><b>ねじは裏から 4 本</b><p>公式ディスプレイの裏にある M3 のねじ穴（126.2 × 65.65mm）をそのまま使います。正面にねじは出ません。</p></div>
+        <div class="point"><b>背面は縦の通気口</b><p>ファンは使いません。Raspberry Pi の熱は、背面の 8 本のスリットから上へ抜けます。スリットがそのまま背中の模様です。</p></div>
+        <div class="point"><b>箱は画面より小さく</b><p>後ろの箱は幅 150mm。画面（幅 198mm）の陰に隠れるので、正面からは薄い板が立っているように見えます。</p></div>
+        <div class="point"><b>ケーブルは上から</b><p>上の縁の切り欠きが、電源ケーブルの通り道です。底にケーブルがこないので、台がぐらつきません。</p></div>
+      </div>
+
+      <h3 class="sec">大きさと作り</h3>
+      <dl class="specs">
+        <div><dt>組み立てた外形</dt><dd>幅 198 × 奥行き 66 × 高さ 113 mm</dd></div>
+        <div><dt>画面の傾き</dt><dd>後ろへ約 20°</dd></div>
+        <div><dt>パーツ</dt><dd>枠（frame）＋ 箱（shell）の 2 つ</dd></div>
+        <div><dt>ねじ</dt><dd>M3 × 4 本（ディスプレイ裏の穴へ）</dd></div>
+        <div><dt>冷却</dt><dd>ファンなし。背面の通気口 8 本</dd></div>
+        <div><dt>設計</dt><dd>Autodesk Fusion</dd></div>
+      </dl>
+
+      <h3 class="sec" id="stl">STL をダウンロード</h3>
+      <p class="sub" style="margin:0 0 16px">2 つとも、そのまま印刷できる向きで書き出してあります。自由に印刷・改造してください（MIT ライセンス）。</p>
+      <div class="dl">
+        <a href="https://github.com/froggugugugu/AsmoKaxa/raw/main/case/stl/frame.stl">
+          <span class="use">画面を囲む枠</span>
+          <span class="name">frame.stl</span>
+          <p>198.2 × 116.0 × 厚さ 11 mm。7 インチのディスプレイを前から囲みます。</p>
+        </a>
+        <a href="https://github.com/froggugugugu/AsmoKaxa/raw/main/case/stl/shell.stl">
+          <span class="use">後ろのくさび形の箱</span>
+          <span class="name">shell.stl</span>
+          <p>150 × 116.0 × 奥行き 52.2 mm。Raspberry Pi を覆い、台を兼ねます。</p>
+        </a>
+      </div>
+
+      <p class="status">ケースは実機 1 台に合わせて作った最初の版です。ねじの長さや印刷の設定など、くわしい情報は <a href="https://github.com/froggugugugu/AsmoKaxa/tree/main/case">case フォルダ</a>に足していきます。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ===== そろえるもの ===== -->
+<section id="parts">
+  <div class="wrap">
+    <span class="tag">そろえるもの</span>
+    <h2>部品は 4 つ ＋ ケース</h2>
+    <p class="lead">ハンダ付けはなし。ディスプレイに付属のケーブルで Raspberry Pi とつなぐだけで組み上がります。</p>
+    <table class="parts">
+      <thead><tr><th>部品</th><th>選び方・ポイント</th><th>例</th></tr></thead>
+      <tbody>
+        <tr>
+          <td>Raspberry Pi 3 Model B 以降</td>
+          <td class="why">本体のコンピューター。メモリ 1GB の 3B で動くように作ってあります（3B+・4B・5 でも可）。技適マーク付きの国内正規品を。3B は 2.4GHz の Wi-Fi にだけつながります。</td>
+          <td><a class="shop" href="https://www.raspberrypi.com/products/raspberry-pi-3-model-b/" target="_blank" rel="noopener">Raspberry Pi 3 Model B（公式）</a></td>
+        </tr>
+        <tr>
+          <td>公式 7 インチ タッチディスプレイ</td>
+          <td class="why">800×480 の初代モデル。平たいケーブル（DSI）1 本と、電源用のジャンパー線 2 本が付属します。後継の「Touch Display 2」は解像度も大きさも違うので、このケースには合いません。</td>
+          <td><a class="shop" href="https://www.raspberrypi.com/products/raspberry-pi-touch-display/" target="_blank" rel="noopener">Raspberry Pi Touch Display（公式）</a></td>
+        </tr>
+        <tr>
+          <td>microSD カード</td>
+          <td class="why">32GB あれば十分。電源を入れっぱなしにする使い方なので、書き込みに強い「高耐久」タイプがおすすめ。</td>
+          <td><a class="shop" href="https://www.amazon.co.jp/dp/B0B21FFXQ9" target="_blank" rel="noopener">SanDisk High Endurance 32GB</a></td>
+        </tr>
+        <tr>
+          <td>電源（5V 2.5A 以上）</td>
+          <td class="why">ここがいちばん大事。本体と画面を 1 本でまかなうので、スマホ用の充電器や細いケーブルだと電圧が落ちて、画面が真っ白になるなど不安定になります。Raspberry Pi 用として売られている 5.1V 2.5A 以上（3B は micro USB）を。</td>
+          <td class="why">Raspberry Pi 3 用の micro USB 電源アダプター</td>
+        </tr>
+        <tr>
+          <td>ケース（任意）</td>
+          <td class="why">なくても動きます。3D プリンタがあれば、公開している STL 2 つを印刷して、M3 のねじ 4 本で留めます。</td>
+          <td><a class="shop" href="#stl">STL をダウンロード</a></td>
+        </tr>
+      </tbody>
+    </table>
+    <div class="note">ほかに、家の Wi-Fi と、家族それぞれの Google アカウント（Google カレンダー）を使います。リンクは 2026 年 12 月 26 日時点のものです。価格・在庫は変わることがあるので、購入前にページで確かめてください。</div>
+  </div>
+</section>
+
+<!-- ===== つくる ===== -->
+<section id="build" style="background:var(--paper2)">
+  <div class="wrap twocol">
+    <div>
+      <span class="tag">つくる</span>
+      <h2>はじめの準備は 1 回だけ。あとは置いておくだけ</h2>
+      <ol class="steps">
+        <li><div><h3>部品をつないで、ケースに入れる</h3><p>ディスプレイと Raspberry Pi を、付属の平たいケーブルとジャンパー線（5V と GND）でつなぎます。ケースに入れる場合は、枠と箱で画面をはさんで、裏から M3 のねじ 4 本で留めます。</p></div></li>
+        <li><div><h3>microSD に OS を書き込む</h3><p>パソコンで「Raspberry Pi Imager」を使い、<b>Raspberry Pi OS (64-bit)</b>（デスクトップ付きの標準版）を書き込みます。ホスト名は <code>asmokaxa</code>、家の Wi-Fi と SSH もここで設定します。</p></div></li>
+        <li><div><h3>パソコンからコピーして、インストール</h3><p>AsmoKaxa のフォルダを Raspberry Pi にコピーして、<code>bash asmokaxa/install.sh</code> を実行。再起動すると、カレンダーが画面いっぱいに出ます。</p></div></li>
+        <li><div><h3>画面の向きを合わせる</h3><p>ケースに入れると画面は上下さかさまになります（電源ケーブルを上から出すため）。OS の「Screen Configuration」で向きを 180° 回します。</p></div></li>
+        <li><div><h3>本体の QR を読んで、3 人分を登録</h3><p>初回は設定用の QR が自動で出ます。同じ Wi-Fi につないだスマホで読み、名前・色・Google カレンダーの「iCal 形式の非公開 URL」を入れて保存します。</p></div></li>
+        <li><div><h3>あとは置いておくだけ</h3><p>予定は自動で新しくなります。設定は本体に残るので、電源を入れ直しても同じ画面に戻ります。</p></div></li>
+      </ol>
+    </div>
+    <aside class="side card">
+      <h3 style="margin-top:0">くわしい手順</h3>
+      <p class="muted">Raspberry Pi Imager の画面ごとの入力、コピーのコマンド、スマホだけでカレンダーの URL を取る方法まで。</p>
+      <p><a href="https://github.com/froggugugugu/AsmoKaxa#readme">セットアップ手順（README）→</a></p>
+      <p><a href="https://github.com/froggugugugu/AsmoKaxa">ソースコード（GitHub）→</a></p>
+      <h3>知っておくこと</h3>
+      <ul>
+        <li>カレンダーの非公開 URL を知っている人は、その予定を全部読めます。URL は本体の中にだけ保存されます。</li>
+        <li>設定ページにパスワードはありません。家の Wi-Fi に入れる人なら開ける前提です。</li>
+        <li>職場や学校の Google アカウントは、管理者の設定で非公開 URL が出ないことがあります。</li>
+      </ul>
+    </aside>
+  </div>
+</section>
+
+<!-- ===== つかう ===== -->
+<section id="use">
+  <div class="wrap twocol">
+    <div>
+      <span class="tag" style="color:var(--pink);border-color:var(--pink)">つかう</span>
+      <h2>覚えることは、さわる場所だけ</h2>
+      <ol class="steps family">
+        <li><div><h3>見る</h3><p>ふだんは何もしなくて大丈夫。今日のマスには色の枠が付きます。日付が変わると、自動で次の日に移ります。</p></div></li>
+        <li><div><h3>日付にさわる</h3><p>その日の予定が、時刻と場所つきで大きく出ます。もう一度さわると閉じます。</p></div></li>
+        <li><div><h3>前の月・次の月を見る</h3><p>「前月」「次月」のボタンか、左右のスワイプで。3 分さわらないと、自動で今月に戻ります。</p></div></li>
+        <li><div><h3>いますぐ新しくする</h3><p>予定を入れた直後に確かめたいときは、右上の ↻ を。10 分おきの自動更新を待たずに取り直します。</p></div></li>
+        <li><div><h3>画面を消す</h3><p>月のマークにさわると画面が消えます。30 分さわらないときも自動で消えます（時間は設定で変更可）。画面のどこかにさわれば戻ります。</p></div></li>
+        <li><div><h3>電源を切る</h3><p>⚙ にさわって「電源を切る」を 2 回タップ。画面が消えて 30 秒ほどしたら、ケーブルを抜けます。スマホの設定ページからも切れます。</p></div></li>
+      </ol>
+    </div>
+    <aside class="side card">
+      <h3 style="margin-top:0">電気をむだにしない</h3>
+      <p class="muted">日中、家にだれもいないあいだは、画面のバックライトが自動で消えます。帰ってきて画面にさわると、すぐ戻ります。</p>
+      <div class="phone" style="max-width:220px;box-shadow:6px 6px 0 var(--blue)"><img src="img/phone-settings-bottom.png" width="780" height="1688" loading="lazy" alt="スマホの設定ページの下のほう。予定の更新間隔、さわらないとき画面を消すまでの時間、「保存する」ボタン、その下に「本体の電源」として「電源を切る」「再起動」のボタン"></div>
+      <p class="muted" style="margin:12px 0 0">消すまでの時間と、電源を切る・再起動は、スマホの設定ページにもあります。</p>
+    </aside>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><b style="letter-spacing:.12em">ASMO<span style="color:var(--blue)">KAXA</span></b> — 家族で見る、共有卓上カレンダー</p>
+    <p>個人で楽しむための自作カレンダーです。Google カレンダーは Google LLC の商標です。Raspberry Pi は Raspberry Pi Ltd の商標です。</p>
+    <p><a href="https://github.com/froggugugugu/AsmoKaxa">GitHub</a> ・ MIT ライセンス</p>
+  </div>
+</footer>
+
+</body>
+</html>
