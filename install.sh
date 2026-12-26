@@ -1,5 +1,5 @@
 #!/bin/bash
-# 家族カレンダー インストーラ (Raspberry Pi OS / デスクトップ版)
+# AsmoKaxa（家族カレンダー）インストーラ (Raspberry Pi OS / デスクトップ版)
 # 使い方: このフォルダをラズパイにコピーして  bash install.sh
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -19,9 +19,9 @@ python3 -m venv "$DIR/venv"
 "$DIR/venv/bin/pip" install -r "$DIR/requirements.txt"
 
 echo "== サーバーを自動起動に登録 =="
-sudo tee /etc/systemd/system/family-calendar.service >/dev/null <<EOF
+sudo tee /etc/systemd/system/asmokaxa.service >/dev/null <<EOF
 [Unit]
-Description=Family Calendar server
+Description=AsmoKaxa server
 After=network-online.target
 Wants=network-online.target
 
@@ -36,15 +36,29 @@ RestartSec=5
 WantedBy=multi-user.target
 EOF
 sudo systemctl daemon-reload
-sudo systemctl enable --now family-calendar.service
+sudo systemctl enable --now asmokaxa.service
+
+echo "== 画面のバックライトをアプリから消せるようにする =="
+sudo tee /etc/udev/rules.d/99-asmokaxa-backlight.rules >/dev/null <<EOF
+ACTION=="add", SUBSYSTEM=="backlight", RUN+="/bin/chown $USER_NAME /sys/class/backlight/%k/bl_power /sys/class/backlight/%k/brightness"
+EOF
+sudo udevadm control --reload
+sudo udevadm trigger --action=add --subsystem-match=backlight
+
+echo "== 画面から電源を切れるようにする =="
+SUDOERS="$(mktemp)"
+echo "$USER_NAME ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot" > "$SUDOERS"
+sudo visudo -cf "$SUDOERS"
+sudo install -m 440 -o root -g root "$SUDOERS" /etc/sudoers.d/asmokaxa
+rm -f "$SUDOERS"
 
 echo "== 画面(キオスク)を自動起動に登録 =="
 mkdir -p "$HOME/.config/autostart"
-cat > "$HOME/.config/autostart/family-calendar.desktop" <<EOF
+cat > "$HOME/.config/autostart/asmokaxa.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Family Calendar
-Exec=$CHROME --kiosk --noerrdialogs --disable-infobars --disable-session-crashed-bubble --disable-pinch --overscroll-history-navigation=0 --check-for-update-interval=31536000 --password-store=basic http://localhost:8080/
+Name=AsmoKaxa
+Exec="$DIR/kiosk.sh"
 X-GNOME-Autostart-enabled=true
 EOF
 

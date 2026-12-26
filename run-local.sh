@@ -7,6 +7,6 @@ if [ ! -d .venv ]; then
   python3 -m venv .venv
   .venv/bin/pip install -q -r requirements.txt
 fi
-echo "カレンダー: http://localhost:${FAMCAL_PORT:-8080}/"
-echo "設定ページ: http://localhost:${FAMCAL_PORT:-8080}/settings"
+echo "カレンダー: http://localhost:${ASMOKAXA_PORT:-8080}/"
+echo "設定ページ: http://localhost:${ASMOKAXA_PORT:-8080}/settings"
 exec .venv/bin/python server.py

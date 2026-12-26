@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>家族カレンダー 設定</title>
+<title>AsmoKaxa 設定</title>
 <style>
   * { box-sizing: border-box; }
   body { margin: 0; padding: 16px; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
@@ -31,11 +31,13 @@
   summary { font-weight: 700; padding: 4px 0; }
   ol { padding-left: 20px; margin: 8px 0; }
   .note { font-size: 13px; color: #6b7280; }
+  .power { display: flex; gap: 10px; }
+  .power button { font-size: 16px; padding: 12px; background: #fff; color: #b91c1c; border: 1px solid #b91c1c; }
 </style>
 </head>
 <body>
 <main>
-  <h1>家族カレンダー 設定</h1>
+  <h1>AsmoKaxa 設定</h1>
 
   <div class="card">
     <details>
@@ -63,12 +65,22 @@
     <select id="refresh">
       <option value="5">5分</option><option value="10">10分</option><option value="30">30分</option><option value="60">60分</option>
     </select>
+    <label for="sleep">さわらないとき画面を消すまで</label>
+    <select id="sleep">
+      <option value="0">消さない</option><option value="10">10分</option><option value="30">30分</option><option value="60">60分</option><option value="120">2時間</option>
+    </select>
     <label class="check"><input type="checkbox" id="showTime">マスの中に開始時刻も表示する</label>
     <label class="check"><input type="checkbox" id="showHolidays">日本の祝日を表示する</label>
   </div>
 
   <button id="save">保存する</button>
   <div id="msg"></div>
+
+  <div class="card">
+    <h2>本体の電源</h2>
+    <div class="power"><button data-action="poweroff">電源を切る</button><button data-action="reboot">再起動</button></div>
+    <p class="note" id="powermsg">電源ケーブルを抜く前に「電源を切る」を使ってください。いきなり抜くとmicroSDが壊れることがあります。</p>
+  </div>
 </main>
 
 <script>
@@ -98,6 +110,7 @@
     $('weekStart').value = cfg.weekStart;
     $('theme').value = cfg.theme;
     $('refresh').value = cfg.refreshMinutes;
+    $('sleep').value = cfg.sleepMinutes;
     $('showTime').checked = cfg.showTime;
     $('showHolidays').checked = cfg.showHolidays !== false;
   }
@@ -116,7 +129,7 @@
     });
     var body = {
       people: people, weekStart: +$('weekStart').value, theme: $('theme').value,
-      refreshMinutes: +$('refresh').value, showTime: $('showTime').checked,
+      refreshMinutes: +$('refresh').value, sleepMinutes: +$('sleep').value, showTime: $('showTime').checked,
       showHolidays: $('showHolidays').checked
     };
     var msg = $('msg'); msg.style.color = ''; msg.textContent = '保存中…';
@@ -130,6 +143,19 @@
       })
       .catch(function (e) { msg.style.color = '#b91c1c'; msg.textContent = '保存できません: ' + e.message; })
       .then(function () { $('save').disabled = false; });
+  };
+
+  document.querySelector('.power').onclick = function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    var off = b.dataset.action === 'poweroff';
+    if (!confirm(off ? '本体の電源を切りますか？' : '本体を再起動しますか？')) return;
+    fetch('/api/power', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: b.dataset.action }) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); }); })
+      .then(function () {
+        $('powermsg').textContent = off ? '電源を切っています。本体の画面が消えて30秒ほどしたら電源を抜けます。' : '再起動しています。1〜2分で戻ります。';
+      })
+      .catch(function (err) { $('powermsg').textContent = '実行できません: ' + err.message; });
   };
 
   load();

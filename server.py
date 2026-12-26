@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""家族カレンダー サーバー (Raspberry Pi 3 + 公式7インチタッチディスプレイ用)
+"""AsmoKaxa（家族カレンダー）サーバー (Raspberry Pi 3 + 公式7インチタッチディスプレイ用)
 
 - GoogleカレンダーのiCal非公開URLを定期取得してキャッシュ
 - 表示画面 (/)、スマホ用設定画面 (/settings)、設定用QR (/qr.svg) を配信
+- 表示画面からの指示でディスプレイのバックライトを点灯/消灯
+- 表示画面・設定画面からの指示で本体の電源を切る/再起動する
 """
 import datetime as dt
+import glob
 import hashlib
 import io
 import json
 import os
 import re
 import socket
+import subprocess
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,9 +27,9 @@ import segno
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(BASE, "static")
-DATA = os.environ.get("FAMCAL_DATA", os.path.join(BASE, "data"))
+DATA = os.environ.get("ASMOKAXA_DATA", os.path.join(BASE, "data"))
 CONFIG_PATH = os.path.join(DATA, "config.json")
-PORT = int(os.environ.get("FAMCAL_PORT", "8080"))
+PORT = int(os.environ.get("ASMOKAXA_PORT", "8080"))
 
 DEFAULT_CONFIG = {
     "people": [
@@ -38,6 +42,7 @@ DEFAULT_CONFIG = {
     "showHolidays": True, # 日本の祝日を表示するか
     "theme": "light",     # light / dark
     "refreshMinutes": 10,
+    "sleepMinutes": 30,   # さわらないまま何分で画面を消すか（0=消さない）
 }
 
 lock = threading.RLock()
@@ -92,6 +97,7 @@ def validate_config(raw):
         "showHolidays": bool(raw.get("showHolidays", True)),
         "theme": "dark" if raw.get("theme") == "dark" else "light",
         "refreshMinutes": max(5, min(120, int(raw.get("refreshMinutes", 10)))),
+        "sleepMinutes": max(0, min(240, int(raw.get("sleepMinutes", 30)))),
     }
 
 
@@ -128,7 +134,7 @@ def fetch_all(use_network=True):
             data = None
             if use_network:
                 try:
-                    req = urllib.request.Request(url, headers={"User-Agent": "family-calendar"})
+                    req = urllib.request.Request(url, headers={"User-Agent": "asmokaxa"})
                     with urllib.request.urlopen(req, timeout=30) as r:
                         data = r.read()
                     icalendar.Calendar.from_ical(data)  # 壊れたデータをキャッシュしない
@@ -244,6 +250,43 @@ def holidays_in_range(start, days):
     return out
 
 
+# ---------- 画面のバックライト ----------
+
+def set_backlight(on):
+    """バックライトを点灯/消灯し、操作できた数を返す（Macなどバックライトのない環境では0）。
+    明るさ(brightness)には触らないので、消す前の明るさのまま戻る。"""
+    n = 0
+    for path in glob.glob("/sys/class/backlight/*/bl_power"):
+        try:
+            with open(path, "w") as f:
+                f.write("0" if on else "4")  # 0=点灯, 4=消灯
+            n += 1
+        except OSError as e:
+            print("asmokaxa: バックライトを操作できません: %s" % e, flush=True)
+    return n
+
+
+# ---------- 本体の電源 ----------
+
+POWER_ACTIONS = ("poweroff", "reboot")
+
+
+def power(action):
+    """本体の電源を切る/再起動する。受け付けたら None、できなければ理由の文字列を返す。
+    install.sh が、この2つのコマンドだけパスワードなしで実行できるようにしている。"""
+    cmd = ["sudo", "-n", "/usr/bin/systemctl", action]
+    try:
+        # 実行できるかだけ先に確かめる（-l は実行せずに許可の有無を返す）
+        ok = subprocess.run(["sudo", "-n", "-l"] + cmd[2:], capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        return "この機械では電源を操作できません（install.sh を実行し直してください）"
+    # 返事を画面に届けてから実行する
+    threading.Timer(1.5, lambda: subprocess.run(cmd)).start()
+    return None
+
+
 # ---------- HTTP ----------
 
 def local_ip():
@@ -308,6 +351,26 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
+        if urlparse(self.path).path == "/api/screen":
+            # 本体の表示画面からだけ受け付ける（家の中の他の端末から画面を消されないように）
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self.send(403, {"error": "forbidden"})
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                on = bool(json.loads(self.rfile.read(min(n, 256)))["on"])
+            except (ValueError, TypeError, KeyError):
+                return self.send(400, {"error": "bad request"})
+            return self.send(200, {"ok": True, "backlight": set_backlight(on)})
+        if urlparse(self.path).path == "/api/power":
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                action = json.loads(self.rfile.read(min(n, 256)))["action"]
+            except (ValueError, TypeError, KeyError):
+                return self.send(400, {"error": "bad request"})
+            if action not in POWER_ACTIONS:
+                return self.send(400, {"error": "bad request"})
+            err = power(action)
+            return self.send(500, {"error": err}) if err else self.send(200, {"ok": True})
         if urlparse(self.path).path == "/api/refresh":
             wake.set()  # 取得ループを起こして今すぐ再取得
             return self.send(200, {"ok": True})
@@ -328,7 +391,7 @@ def main():
     os.makedirs(DATA, exist_ok=True)
     load_config()
     threading.Thread(target=fetch_loop, daemon=True).start()
-    print("family-calendar: http://0.0.0.0:%d  (設定: %s)" % (PORT, settings_url()))
+    print("asmokaxa: http://0.0.0.0:%d  (設定: %s)" % (PORT, settings_url()))
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 
