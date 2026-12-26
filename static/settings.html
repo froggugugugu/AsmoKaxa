@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家族カレンダー 設定</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: #f1f2f5; color: #16181d; font-size: 16px; line-height: 1.5; }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 4px 0 12px; }
+  .card { background: #fff; border-radius: 12px; padding: 14px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .card h2 { font-size: 16px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  .st { font-size: 12px; font-weight: 400; margin-left: auto; color: #6b7280; }
+  .st.ok { color: #15803d; } .st.ng { color: #b91c1c; }
+  label { display: block; font-size: 13px; color: #555b66; margin: 10px 0 4px; }
+  input[type=text], textarea, select { width: 100%; font: inherit; padding: 10px; border: 1px solid #c9cdd5;
+    border-radius: 8px; background: #fff; color: inherit; }
+  textarea { height: 84px; font-size: 13px; word-break: break-all; }
+  .line { display: flex; gap: 10px; align-items: flex-end; }
+  .line > div:first-child { flex: 1; }
+  input[type=color] { width: 56px; height: 44px; padding: 2px; border: 1px solid #c9cdd5; border-radius: 8px; background: #fff; }
+  .check { display: flex; align-items: center; gap: 10px; font-size: 16px; color: inherit; margin-top: 14px; }
+  .check input { width: 22px; height: 22px; }
+  button { width: 100%; font: inherit; font-weight: 700; font-size: 18px; padding: 14px; border: 0; border-radius: 12px;
+    background: #2563eb; color: #fff; }
+  button:disabled { opacity: .5; }
+  #msg { text-align: center; min-height: 24px; margin: 10px 0; font-weight: 700; }
+  details { font-size: 14px; color: #444a55; }
+  summary { font-weight: 700; padding: 4px 0; }
+  ol { padding-left: 20px; margin: 8px 0; }
+  .note { font-size: 13px; color: #6b7280; }
+</style>
+</head>
+<body>
+<main>
+  <h1>家族カレンダー 設定</h1>
+
+  <div class="card">
+    <details>
+      <summary>GoogleカレンダーのURLの取り方</summary>
+      <ol>
+        <li>パソコン（またはスマホのブラウザをPC版表示）で Googleカレンダーを開く</li>
+        <li>右上の歯車 → 「設定」</li>
+        <li>左の「マイカレンダーの設定」から表示したいカレンダーを選ぶ</li>
+        <li>「カレンダーの統合」にある<b>「iCal形式の非公開URL」</b>をコピー</li>
+        <li>下のURL欄に貼り付け（1人に複数のカレンダーがある場合は改行して並べる）</li>
+      </ol>
+      <p class="note">このURLを知っている人は予定を読めます。他人に教えないでください。</p>
+    </details>
+  </div>
+
+  <div id="people"></div>
+
+  <div class="card">
+    <h2>表示</h2>
+    <label for="weekStart">週のはじまり</label>
+    <select id="weekStart"><option value="0">日曜日</option><option value="1">月曜日</option></select>
+    <label for="theme">画面の色</label>
+    <select id="theme"><option value="light">ライト（白）</option><option value="dark">ダーク（黒）</option></select>
+    <label for="refresh">予定の更新間隔</label>
+    <select id="refresh">
+      <option value="5">5分</option><option value="10">10分</option><option value="30">30分</option><option value="60">60分</option>
+    </select>
+    <label class="check"><input type="checkbox" id="showTime">マスの中に開始時刻も表示する</label>
+    <label class="check"><input type="checkbox" id="showHolidays">日本の祝日を表示する</label>
+  </div>
+
+  <button id="save">保存する</button>
+  <div id="msg"></div>
+</main>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var LABEL = ['1行目', '2行目', '3行目'];
+
+  function build(cfg, status) {
+    var wrap = $('people'); wrap.textContent = '';
+    cfg.people.forEach(function (p, i) {
+      var st = status[i], cls = st.ok === true ? 'ok' : st.ok === false ? 'ng' : '';
+      var card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML =
+        '<h2>' + LABEL[i] + '<span class="st ' + cls + '"></span></h2>' +
+        '<div class="line"><div><label for="n' + i + '">名前</label><input type="text" id="n' + i + '" maxlength="12"></div>' +
+        '<div><label for="c' + i + '">色</label><input type="color" id="c' + i + '"></div></div>' +
+        '<label for="u' + i + '">iCal形式の非公開URL</label>' +
+        '<textarea id="u' + i + '" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics" ' +
+        'autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>';
+      wrap.appendChild(card);
+      card.querySelector('.st').textContent = st.msg + (st.at && st.ok !== null ? '（' + st.at + '）' : '');
+      $('n' + i).value = p.name;
+      $('c' + i).value = p.color;
+      $('u' + i).value = p.urls.join('\n');
+    });
+    $('weekStart').value = cfg.weekStart;
+    $('theme').value = cfg.theme;
+    $('refresh').value = cfg.refreshMinutes;
+    $('showTime').checked = cfg.showTime;
+    $('showHolidays').checked = cfg.showHolidays !== false;
+  }
+
+  function load() {
+    return fetch('/api/config').then(function (r) { return r.json(); })
+      .then(function (d) { build(d.config, d.status); });
+  }
+
+  $('save').onclick = function () {
+    var people = [0, 1, 2].map(function (i) {
+      return {
+        name: $('n' + i).value, color: $('c' + i).value,
+        urls: $('u' + i).value.split(/\s+/).filter(Boolean)
+      };
+    });
+    var body = {
+      people: people, weekStart: +$('weekStart').value, theme: $('theme').value,
+      refreshMinutes: +$('refresh').value, showTime: $('showTime').checked,
+      showHolidays: $('showHolidays').checked
+    };
+    var msg = $('msg'); msg.style.color = ''; msg.textContent = '保存中…';
+    $('save').disabled = true;
+    fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); }); })
+      .then(function () {
+        msg.style.color = '#15803d'; msg.textContent = '保存しました。予定を取得しています…';
+        // 取得結果（OK/失敗）を反映するため少し待って読み直す
+        setTimeout(function () { load().then(function () { msg.textContent = '保存しました'; }); }, 6000);
+      })
+      .catch(function (e) { msg.style.color = '#b91c1c'; msg.textContent = '保存できません: ' + e.message; })
+      .then(function () { $('save').disabled = false; });
+  };
+
+  load();
+})();
+</script>
+</body>
+</html>

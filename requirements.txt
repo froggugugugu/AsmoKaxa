@@ -1,0 +1,4 @@
+icalendar>=5.0
+recurring-ical-events>=2.1
+segno>=1.5
+jpholiday>=0.1.10
